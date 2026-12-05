@@ -168,3 +168,96 @@ func TestInsightsTakeRefundsOffTheirCategory(t *testing.T) {
 		t.Fatal(got.Daily)
 	}
 }
+
+func TestYearInsightsAndEmptyMonths(t *testing.T) {
+	s := testStore(t)
+	p := fixture.AlertParser()
+	p.Issuer, p.AccountKind, p.Direction = "HDFC", "bank", "debit"
+	p, _ = s.SaveParser(p)
+	n := 0
+	mail := func(amount, merchant, date string) {
+		n++
+		raw := strings.Replace(string(fixture.Mail(fmt.Sprintf("m%d", n),
+			"INR "+amount+" at "+merchant+" card 9001 on "+date)), "alerts@example.invalid", p.Sender, 1)
+		if _, err := s.Ingest([]byte(raw)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Ledger starts in September 2025: ₹20,000 of rent a month that year,
+	// ₹30,000 from January, and one ₹12,000 game in March.
+	for m := 9; m <= 12; m++ {
+		mail("20,000.00", "EXAMPLE LANDLORD", fmt.Sprintf("2025-%02d-01", m))
+	}
+	for m := 1; m <= 4; m++ {
+		mail("30,000.00", "EXAMPLE LANDLORD", fmt.Sprintf("2026-%02d-01", m))
+	}
+	mail("12,000.00", "EXAMPLE GAME STORE", "2026-03-08")
+	cats, _ := s.Categories()
+	id := map[string]int64{}
+	for _, c := range cats {
+		id[c.Name] = c.ID
+	}
+	for text, cat := range map[string]string{"LANDLORD": "Rent", "GAME STORE": "Games"} {
+		if _, err := s.SaveCategoryRule(CategoryRule{Contains: text, CategoryID: id[cat]}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// 15 April: half of April has passed.
+	now := time.Date(2026, 4, 15, 12, 0, 0, 0, time.Local)
+
+	// A month before Ledger's first has nothing, as empty lists.
+	empty, err := s.MonthInsights("2025-06", now)
+	if err != nil || empty.First != "2025-09" || empty.Categories == nil || len(empty.Categories) != 0 || empty.Total != 0 {
+		t.Fatalf("%+v %v", empty, err)
+	}
+
+	y, err := s.YearInsights(2026, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if y.First != "2025-09" || !y.Current || y.Total != 13200000 || y.Count != 5 || y.MonthCount != 3.5 ||
+		y.Previous != 8000000 || y.PreviousAverage != 2000000 || len(y.Months) != 4 ||
+		y.Months[2] != (MonthTotal{"2026-03", 4200000}) || y.Average != 3771429 {
+		t.Fatalf("%+v", y)
+	}
+	if y.Projected != 13200000+int64(3771429*8.5+0.5) {
+		t.Fatal("projected", y.Projected)
+	}
+	if len(y.Categories) != 2 || y.Categories[0].Category != "Rent" || y.Categories[0].Amount != 12000000 ||
+		y.Categories[0].PreviousAverage != 2000000 || len(y.Categories[0].Months) != 4 || y.Categories[1].Category != "Games" {
+		t.Fatalf("%+v", y.Categories)
+	}
+	if len(y.Largest) != 5 || y.Largest[0].Amount != 3000000 {
+		t.Fatalf("%+v", y.Largest)
+	}
+	said := ""
+	for _, i := range y.Insights {
+		said += i.Text + "\n"
+	}
+	for _, want := range []string{
+		"Averaging ₹37,714 a month, 89% above 2025's ₹20,000.",
+		"Rent was the largest category: ₹1,20,000, 91% of the year.",
+		"Rent: ₹34,286 a month, up from ₹20,000 in 2025.",
+		"Most spent in March: ₹42,000.",
+	} {
+		if !strings.Contains(said, want) {
+			t.Errorf("missing %q in:\n%s", want, said)
+		}
+	}
+
+	// 2025 counts September to December; a year with nothing is empty.
+	last, _ := s.YearInsights(2025, now)
+	if last.Current || last.Total != 8000000 || len(last.Months) != 4 || last.Average != 2000000 || last.Projected != 0 {
+		t.Fatalf("%+v", last)
+	}
+	// Fewer than MinCompareMonths of the year before aren't compared with.
+	s.DB.Exec("DELETE FROM transactions WHERE substr(date,1,7) IN ('2025-09','2025-10')")
+	if y, _ = s.YearInsights(2026, now); y.Previous != 4000000 || y.PreviousAverage != 0 ||
+		y.Categories[0].PreviousAverage != 0 || strings.Contains(fmt.Sprint(y.Insights), "2025") {
+		t.Fatalf("%+v", y)
+	}
+	none, _ := s.YearInsights(2020, now)
+	if none.Total != 0 || len(none.Months) != 0 || none.Categories == nil || len(none.Insights) != 0 {
+		t.Fatalf("%+v", none)
+	}
+}

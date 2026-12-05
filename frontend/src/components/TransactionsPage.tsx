@@ -137,6 +137,16 @@ export function TransactionsPage({ summary, version }: { summary: Summary; versi
                 </option>
               ))}
             </optgroup>
+            <optgroup label="Year">
+              {[0, 1, 2].map((i) => {
+                const y = new Date().getFullYear() - i;
+                return (
+                  <option key={y} value={`year-${y}`}>
+                    {y}
+                  </option>
+                );
+              })}
+            </optgroup>
             <option value="custom">Custom dates…</option>
           </select>
         </Field>

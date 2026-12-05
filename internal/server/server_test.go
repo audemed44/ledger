@@ -545,6 +545,12 @@ func TestCategoryRoutes(t *testing.T) {
 	if w = call("GET", "/api/insights?month=nope", ""); w.Code != 400 {
 		t.Fatal(w.Code)
 	}
+	if w = call("GET", "/api/insights?year="+month[:4], ""); !strings.Contains(w.Body.String(), `"category":"Takeaway"`) {
+		t.Fatal(w.Body.String())
+	}
+	if w = call("GET", "/api/insights?year=nope", ""); w.Code != 400 {
+		t.Fatal(w.Code)
+	}
 	if w = call("POST", fmt.Sprintf("/api/transactions/%d/category", rows[0].ID), `{"category_id":0}`); w.Code != 200 {
 		t.Fatal(w.Code)
 	}

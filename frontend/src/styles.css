@@ -1516,8 +1516,8 @@ input[type="date"] {
   opacity: 0.55;
   transition: opacity 0.2s;
 }
-.insights-filters {
-  grid-template-columns: minmax(200px, 280px);
+.filters.insights-filters {
+  grid-template-columns: 140px minmax(200px, 280px);
 }
 .insight-figures {
   margin-bottom: 44px;
@@ -1755,6 +1755,12 @@ a.category-amount:hover {
   margin-top: 40px;
 }
 @media (max-width: 680px) {
+  .filters.insights-filters {
+    grid-template-columns: 1fr 2fr;
+  }
+  .filters.insights-filters > .field {
+    grid-column: auto;
+  }
   .insight-category {
     grid-template-columns: 1fr auto 52px;
     row-gap: 6px;

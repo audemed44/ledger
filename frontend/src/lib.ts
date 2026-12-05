@@ -62,7 +62,7 @@ export function passwordLabel(slot: number) {
 
 // A period of the transactions list: "" (all time), "this-month",
 // "last-month", "months-3"/"months-6"/"months-12" (the last N months
-// including this one), "this-year", or "month-YYYY-MM". Its range is
+// including this one), "this-year", "year-YYYY", or "month-YYYY-MM". Its range is
 // inclusive YYYY-MM-DD dates in local time.
 export function periodRange(period: string, today = new Date()): { from: string; to: string } {
   const day = (d: Date) =>
@@ -78,6 +78,8 @@ export function periodRange(period: string, today = new Date()): { from: string;
   if (period === "this-year") return { from: `${y}-01-01`, to: `${y}-12-31` };
   const last = /^months-(\d+)$/.exec(period);
   if (last) return { from: day(new Date(y, m - Number(last[1]) + 1, 1)), to: month(y, m).to };
+  const year = /^year-(\d{4})$/.exec(period);
+  if (year) return { from: `${year[1]}-01-01`, to: `${year[1]}-12-31` };
   const named = /^month-(\d{4})-(\d{2})$/.exec(period);
   if (named) return month(Number(named[1]), Number(named[2]) - 1);
   return { from: "", to: "" };
