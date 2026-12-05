@@ -3,9 +3,11 @@ package statements
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"regexp"
 	"slices"
+	"sort"
 	"strings"
 	"time"
 	"unicode"
@@ -67,13 +69,28 @@ func signed(amount int64, marker string) int64 {
 	return amount
 }
 
-// wrapped joins each table row's wrapped text. pdftotext centres a wrapped
-// cell on its row, so a row has as many continuation lines above it as below
-// it, and the continuation lines between two rows split accordingly. rows
-// are the rows' line numbers in order, and extra the continuation lines'
-// numbers and text (only those in the cell's column, after the table head).
-// Extra lines after the last row's share are ignored.
+// wrapped joins each table row's wrapped text. pdftotext usually centres a
+// wrapped cell on its row, so a row has as many continuation lines above it
+// as below it, and the continuation lines between two rows split
+// accordingly. Some statements top-align the cell instead, so all of its
+// continuation lines sit below the row; that reading is tried when the
+// centred one doesn't fit. rows are the rows' line numbers in order, and
+// extra the continuation lines' numbers and text (only those in the cell's
+// column, after the table head). Extra lines after the last row's share are
+// ignored.
 func wrapped(rows []int, extra map[int]string, onRow []string, join string) ([]string, error) {
+	out, err := centred(rows, extra, onRow, join)
+	if err == nil {
+		return out, nil
+	}
+	if below, ok := hanging(rows, extra, onRow, join); ok {
+		return below, nil
+	}
+	return nil, err
+}
+
+// centred reads wrapped cells as centred on their rows.
+func centred(rows []int, extra map[int]string, onRow []string, join string) ([]string, error) {
 	out := make([]string, len(rows))
 	numbers := make([]int, 0, len(extra))
 	for n := range extra {
@@ -111,6 +128,29 @@ func wrapped(rows []int, extra map[int]string, onRow []string, join string) ([]s
 		above = gap[len(above):]
 	}
 	return out, nil
+}
+
+// hanging reads wrapped cells as top-aligned: the continuation lines
+// between two rows belong to the upper one. It fails when text comes before
+// the first row; text after the last row is ignored, as in centred.
+func hanging(rows []int, extra map[int]string, onRow []string, join string) ([]string, bool) {
+	out := slices.Clone(onRow)
+	numbers := slices.Sorted(maps.Keys(extra))
+	for _, n := range numbers {
+		if n < rows[0] && extra[n] != "" {
+			return nil, false
+		}
+		// The row this line hangs from is the last one above it.
+		i := sort.SearchInts(rows, n) - 1
+		if i < 0 || i+1 == len(rows) || extra[n] == "" {
+			continue
+		}
+		if out[i] != "" {
+			out[i] += join
+		}
+		out[i] += extra[n]
+	}
+	return out, true
 }
 
 // finish checks the lines against the summary, which the layout has already
