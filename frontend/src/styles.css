@@ -1522,6 +1522,15 @@ input[type="date"] {
 .insight-figures {
   margin-bottom: 44px;
 }
+.insight-figures + .income-figures {
+  margin-top: -16px;
+}
+/* Both rows of figures share their columns, so they line up. */
+@media (min-width: 681px) {
+  .insight-figures {
+    grid-template-columns: minmax(0, 1.6fr) minmax(0, 1.2fr) minmax(0, 1fr);
+  }
+}
 .figure-value.hero {
   font-variant-numeric: normal;
 }

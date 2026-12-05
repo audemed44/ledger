@@ -286,6 +286,8 @@ it("shows a year, and opens a month from its columns", async () => {
         total: 3600000,
         count: 4,
         refunds: 0,
+        income: 4000000,
+        saved: 400000,
         average: 3000000,
         month_count: 1.2,
         previous: 4000000,
@@ -293,8 +295,8 @@ it("shows a year, and opens a month from its columns", async () => {
         projected: 34800000,
         current: true,
         months: [
-          { month: "2026-01", amount: 3000000 },
-          { month: "2026-02", amount: 600000 },
+          { month: "2026-01", amount: 3000000, income: 2000000 },
+          { month: "2026-02", amount: 600000, income: 2000000 },
         ],
         categories: [
           {
@@ -345,6 +347,11 @@ it("shows a year, and opens a month from its columns", async () => {
   const years = screen.getByLabelText("Year") as HTMLSelectElement;
   expect([...years.options].map((o) => o.value)).toEqual(["2026", "2025"]);
   expect(screen.getByText("+25%")).toBeTruthy();
+  // Income beside spending: ₹40,000 in, ₹4,000 kept.
+  expect(screen.getByText("₹40,000.00")).toBeTruthy();
+  expect(screen.getByText("10%")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Show as a table" }));
+  expect(screen.getByText("-₹10,000.00")).toBeTruthy();
   expect(screen.getByRole("link", { name: /^₹30,000\.00/ }).getAttribute("href")).toBe(
     "#transactions?category=3&period=year-2026",
   );
