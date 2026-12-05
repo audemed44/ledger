@@ -236,6 +236,123 @@ it("shows a month's insights, and switches the trend to one category", async () 
   await waitFor(() => expect(urls.at(-1)).toBe("/api/insights?month=2026-03"));
 });
 
+it("shows a month with nothing in it, and only offers months with data", async () => {
+  const urls: string[] = [];
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
+    urls.push(String(url));
+    return reply({
+      month: "2026-12",
+      currency: "INR",
+      first: "2026-10",
+      total: 0,
+      count: 0,
+      refunds: 0,
+      previous: 0,
+      average: 0,
+      baseline_count: 2,
+      days: 5,
+      days_in_month: 31,
+      current: true,
+      months: Array.from({ length: 12 }, (_, i) => ({
+        month: `2026-${String(i + 1).padStart(2, "0")}`,
+        amount: 0,
+      })),
+      categories: null,
+      daily: Array(31).fill(0),
+      previous_daily: Array(30).fill(0),
+      largest: [],
+      insights: [],
+    });
+  });
+  render(<InsightsPage version={0} month="2026-12" />);
+  expect(await screen.findByText("No spending in December 2026.")).toBeTruthy();
+  const menu = screen.getByLabelText("Month") as HTMLSelectElement;
+  expect([...menu.options].map((o) => o.value)).toEqual(["2026-12", "2026-11", "2026-10"]);
+  // Months before the first aren't in the trend.
+  expect(screen.queryByRole("button", { name: /^March 2026/ })).toBeNull();
+  fireEvent.change(menu, { target: { value: "2026-10" } });
+  await waitFor(() => expect(urls.at(-1)).toBe("/api/insights?month=2026-10"));
+});
+
+it("shows a year, and opens a month from its columns", async () => {
+  const urls: string[] = [];
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
+    urls.push(String(url));
+    if (String(url).includes("year=")) {
+      return reply({
+        year: 2026,
+        currency: "INR",
+        first: "2025-11",
+        total: 3600000,
+        count: 4,
+        refunds: 0,
+        average: 3000000,
+        month_count: 1.2,
+        previous: 4000000,
+        previous_average: 2000000,
+        projected: 34800000,
+        current: true,
+        months: [
+          { month: "2026-01", amount: 3000000 },
+          { month: "2026-02", amount: 600000 },
+        ],
+        categories: [
+          {
+            category_id: 3,
+            category: "Rent",
+            amount: 3000000,
+            count: 1,
+            refunds: 0,
+            previous: 4000000,
+            previous_average: 2000000,
+            months: [3000000, 0],
+          },
+        ],
+        largest: [],
+        insights: [
+          { text: "Rent was the largest category: ₹30,000, 83% of the year.", tone: "info" },
+        ],
+      });
+    }
+    return reply({
+      month: "2026-02",
+      currency: "INR",
+      first: "2025-11",
+      total: 0,
+      count: 0,
+      refunds: 0,
+      previous: 0,
+      average: 0,
+      baseline_count: 3,
+      days: 5,
+      days_in_month: 28,
+      current: true,
+      months: [],
+      categories: [],
+      daily: [],
+      previous_daily: [],
+      largest: [],
+      insights: [],
+    });
+  });
+  render(<InsightsPage version={0} month="2026-02" />);
+  await screen.findByText("No spending in February 2026.");
+  fireEvent.change(screen.getByLabelText("View"), { target: { value: "year" } });
+  expect(
+    await screen.findByText("Rent was the largest category: ₹30,000, 83% of the year."),
+  ).toBeTruthy();
+  expect(urls.at(-1)).toBe("/api/insights?year=2026");
+  const years = screen.getByLabelText("Year") as HTMLSelectElement;
+  expect([...years.options].map((o) => o.value)).toEqual(["2026", "2025"]);
+  expect(screen.getByText("+25%")).toBeTruthy();
+  expect(screen.getByRole("link", { name: /^₹30,000\.00/ }).getAttribute("href")).toBe(
+    "#transactions?category=3&period=year-2026",
+  );
+  fireEvent.click(screen.getByRole("button", { name: /^January 2026/ }));
+  await waitFor(() => expect(urls.at(-1)).toBe("/api/insights?month=2026-01"));
+  expect(screen.getByLabelText("Month")).toBeTruthy();
+});
+
 it("turns periods into date ranges", () => {
   const today = new Date(2026, 9, 3); // 3 October 2026
   expect(periodRange("this-month", today)).toEqual({ from: "2026-10-01", to: "2026-10-31" });
@@ -243,6 +360,7 @@ it("turns periods into date ranges", () => {
   expect(periodRange("months-3", today)).toEqual({ from: "2026-08-01", to: "2026-10-31" });
   expect(periodRange("months-12", today)).toEqual({ from: "2025-11-01", to: "2026-10-31" });
   expect(periodRange("this-year", today)).toEqual({ from: "2026-01-01", to: "2026-12-31" });
+  expect(periodRange("year-2025", today)).toEqual({ from: "2025-01-01", to: "2025-12-31" });
   expect(periodRange("month-2026-02", today)).toEqual({ from: "2026-02-01", to: "2026-02-28" });
   expect(periodRange("", today)).toEqual({ from: "", to: "" });
   expect(recentMonths(2, today).map((m) => m.value)).toEqual(["month-2026-10", "month-2026-09"]);

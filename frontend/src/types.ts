@@ -166,6 +166,8 @@ export type CategoryInsight = {
 export type Insights = {
   month: string;
   currency: string;
+  /** The earliest month Ledger has anything for, "" when it has nothing. */
+  first: string;
   total: number;
   count: number;
   /** What came back this month, already taken off total. */
@@ -181,6 +183,39 @@ export type Insights = {
   categories: CategoryInsight[];
   daily: number[];
   previous_daily: number[];
+  largest: Transaction[];
+  insights: { text: string; tone: "up" | "down" | "info" }[];
+};
+export type YearCategory = {
+  category_id: number;
+  category: string;
+  amount: number;
+  count: number;
+  refunds: number;
+  /** The year before's total, and its monthly average. */
+  previous: number;
+  previous_average: number;
+  /** Spending per counted month, oldest first. */
+  months: number[];
+};
+/** A year's spending, from /api/insights?year=. */
+export type YearInsights = {
+  year: number;
+  currency: string;
+  first: string;
+  total: number;
+  count: number;
+  refunds: number;
+  /** Per counted month; a running month counts as the share that's passed. */
+  average: number;
+  month_count: number;
+  previous: number;
+  previous_average: number;
+  projected?: number;
+  current: boolean;
+  /** The months counted: from Ledger's first (or January) to now (or December). */
+  months: { month: string; amount: number }[];
+  categories: YearCategory[];
   largest: Transaction[];
   insights: { text: string; tone: "up" | "down" | "info" }[];
 };

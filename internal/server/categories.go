@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/audemed44/ledger/internal/logging"
@@ -57,8 +58,22 @@ func (s *Server) categoryRoutes(mux *http.ServeMux) {
 		logging.Audit(r.Context(), "category.delete", "category", pathID(r))
 		jsonResponse(w, map[string]bool{"ok": true})
 	})
-	// The Insights page for a month, this month by default.
+	// The Insights page for a year (?year=), or for a month, this month by default.
 	mux.HandleFunc("GET /api/insights", func(w http.ResponseWriter, r *http.Request) {
+		if y := r.URL.Query().Get("year"); y != "" {
+			year, err := strconv.Atoi(y)
+			if err != nil || year < 2000 || year > 9999 {
+				failure(w, 400, "Choose a year (YYYY)")
+				return
+			}
+			out, err := s.Store.YearInsights(year, time.Now())
+			if err != nil {
+				serverError(w, r, err, "Could not load insights")
+				return
+			}
+			jsonResponse(w, out)
+			return
+		}
 		month := r.URL.Query().Get("month")
 		if month == "" {
 			month = time.Now().Format("2006-01")

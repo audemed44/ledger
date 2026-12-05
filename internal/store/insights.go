@@ -58,8 +58,10 @@ type Insight struct {
 type Insights struct {
 	Month    string `json:"month"`
 	Currency string `json:"currency"`
-	Total    int64  `json:"total"`
-	Count    int    `json:"count"`
+	// First is the earliest month Ledger has anything for, "" when empty.
+	First string `json:"first"`
+	Total int64  `json:"total"`
+	Count int    `json:"count"`
 	// Refunds is what came back this month, already taken off Total.
 	Refunds  int64 `json:"refunds"`
 	Previous int64 `json:"previous"`
@@ -101,7 +103,7 @@ func (s *Store) MonthInsights(month string, now time.Time) (Insights, error) {
 	if err != nil {
 		return Insights{}, err
 	}
-	out := Insights{Month: month, DaysInMonth: start.AddDate(0, 1, -1).Day()}
+	out := Insights{Month: month, DaysInMonth: start.AddDate(0, 1, -1).Day(), Categories: []CategoryInsight{}}
 	out.Current = start.Year() == now.Year() && start.Month() == now.Month()
 	out.Days = out.DaysInMonth
 	if out.Current {
@@ -111,52 +113,19 @@ func (s *Store) MonthInsights(month string, now time.Time) (Insights, error) {
 	}
 
 	// The currency most was spent in over the trend.
-	first := start.AddDate(0, -(TrendMonths - 1), 0).Format("2006-01")
-	err = s.DB.QueryRow(`SELECT currency FROM transactions t WHERE `+spendingWhere+`
-  AND substr(t.date,1,7) BETWEEN ? AND ? GROUP BY currency ORDER BY sum(amount) DESC LIMIT 1`,
-		first, month).Scan(&out.Currency)
-	if err != nil {
-		out.Currency = "INR"
-	}
+	out.Currency = s.spendingCurrency(start.AddDate(0, -(TrendMonths-1), 0).Format("2006-01"), month)
 
 	// Per month and category, over the trend and the baseline before it.
 	from := start.AddDate(0, -(TrendMonths - 1 + BaselineMonths), 0).Format("2006-01")
-	rows, err := s.DB.Query(`SELECT substr(t.date,1,7),coalesce(c.id,0),coalesce(c.name,''),
-  sum(CASE WHEN t.direction='debit' THEN t.amount ELSE 0 END),
-  sum(CASE WHEN t.direction='credit' THEN t.amount ELSE 0 END),
-  sum(t.direction='debit')
-FROM transactions t LEFT JOIN categories c ON c.id=t.category_id
-WHERE ((`+spendingWhere+`) OR (`+refundWhere+`)) AND t.currency=? AND substr(t.date,1,7) BETWEEN ? AND ?
-GROUP BY 1,2`, out.Currency, from, month)
+	sp, err := s.spending(out.Currency, from, month)
 	if err != nil {
 		return out, err
 	}
-	type key struct {
-		month    string
-		category int64
-	}
-	amounts, refunds, counts, names := map[key]int64{}, map[key]int64{}, map[key]int{}, map[int64]string{}
-	monthly := map[string]int64{}
-	for rows.Next() {
-		var m, name string
-		var category, spent, back int64
-		var count int
-		if err = rows.Scan(&m, &category, &name, &spent, &back, &count); err != nil {
-			rows.Close()
-			return out, err
-		}
-		k := key{m, category}
-		amounts[k], refunds[k], counts[k], names[category] = max(0, spent-back), back, count, name
-		monthly[m] += amounts[k]
-	}
-	rows.Close()
-	if err = rows.Err(); err != nil {
+	amounts, refunds, counts, names, monthly := sp.amounts, sp.refunds, sp.counts, sp.names, sp.monthly
+	if out.First, err = s.firstMonth(); err != nil {
 		return out, err
 	}
-	var earliest string
-	if err = s.DB.QueryRow("SELECT coalesce(min(substr(date,1,7)),'') FROM transactions").Scan(&earliest); err != nil {
-		return out, err
-	}
+	earliest := out.First
 
 	monthAt := func(i int) string { return start.AddDate(0, i, 0).Format("2006-01") }
 	previous := monthAt(-1)
@@ -195,11 +164,11 @@ GROUP BY 1,2`, out.Currency, from, month)
 	// Every category spent in during the trend or baseline.
 	for category, name := range names {
 		c := CategoryInsight{CategoryID: category, Category: name,
-			Amount: amounts[key{month, category}], Count: counts[key{month, category}],
-			Previous: amounts[key{previous, category}], Refunds: refunds[key{month, category}],
-			Average: average(func(m string) int64 { return amounts[key{m, category}] })}
+			Amount: amounts[monthCategory{month, category}], Count: counts[monthCategory{month, category}],
+			Previous: amounts[monthCategory{previous, category}], Refunds: refunds[monthCategory{month, category}],
+			Average: average(func(m string) int64 { return amounts[monthCategory{m, category}] })}
 		for _, m := range out.Months {
-			c.Months = append(c.Months, amounts[key{m.Month, category}])
+			c.Months = append(c.Months, amounts[monthCategory{m.Month, category}])
 		}
 		out.Count += c.Count
 		out.Refunds += c.Refunds
@@ -230,6 +199,69 @@ GROUP BY 1,2`, out.Currency, from, month)
 	}
 	out.Insights = observe(out)
 	return out, nil
+}
+
+// monthCategory keys spending by month (YYYY-MM) and category (0 for none).
+type monthCategory struct {
+	month    string
+	category int64
+}
+
+// spendingByMonth is spending per month and category over a range of
+// months: each month's refunds come off its category, never below zero.
+type spendingByMonth struct {
+	amounts, refunds map[monthCategory]int64
+	counts           map[monthCategory]int
+	names            map[int64]string
+	monthly          map[string]int64
+}
+
+// spending sums spending in currency per month and category, for the
+// months from through to (YYYY-MM, inclusive).
+func (s *Store) spending(currency, from, to string) (spendingByMonth, error) {
+	out := spendingByMonth{map[monthCategory]int64{}, map[monthCategory]int64{}, map[monthCategory]int{},
+		map[int64]string{}, map[string]int64{}}
+	rows, err := s.DB.Query(`SELECT substr(t.date,1,7),coalesce(c.id,0),coalesce(c.name,''),
+  sum(CASE WHEN t.direction='debit' THEN t.amount ELSE 0 END),
+  sum(CASE WHEN t.direction='credit' THEN t.amount ELSE 0 END),
+  sum(t.direction='debit')
+FROM transactions t LEFT JOIN categories c ON c.id=t.category_id
+WHERE ((`+spendingWhere+`) OR (`+refundWhere+`)) AND t.currency=? AND substr(t.date,1,7) BETWEEN ? AND ?
+GROUP BY 1,2`, currency, from, to)
+	if err != nil {
+		return out, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var m, name string
+		var category, spent, back int64
+		var count int
+		if err = rows.Scan(&m, &category, &name, &spent, &back, &count); err != nil {
+			return out, err
+		}
+		k := monthCategory{m, category}
+		out.amounts[k], out.refunds[k], out.counts[k], out.names[category] = max(0, spent-back), back, count, name
+		out.monthly[m] += out.amounts[k]
+	}
+	return out, rows.Err()
+}
+
+// firstMonth is the earliest month with a transaction, "" when there are none.
+func (s *Store) firstMonth() (string, error) {
+	var first string
+	err := s.DB.QueryRow("SELECT coalesce(min(substr(date,1,7)),'') FROM transactions").Scan(&first)
+	return first, err
+}
+
+// spendingCurrency is the currency most was spent in between two months.
+func (s *Store) spendingCurrency(from, to string) string {
+	var currency string
+	if err := s.DB.QueryRow(`SELECT currency FROM transactions t WHERE `+spendingWhere+`
+  AND substr(t.date,1,7) BETWEEN ? AND ? GROUP BY currency ORDER BY sum(amount) DESC LIMIT 1`,
+		from, to).Scan(&currency); err != nil {
+		return "INR"
+	}
+	return currency
 }
 
 // dailySpending is month's spending per day, less that day's refunds.
@@ -266,10 +298,15 @@ func anyMonth(months []int64) bool {
 
 // largestSpending is month's n largest debits.
 func (s *Store) largestSpending(month, currency string, n int) ([]ledger.Transaction, error) {
+	return s.largestBetween(month, month, currency, n)
+}
+
+// largestBetween is the n largest debits in the months from through to.
+func (s *Store) largestBetween(from, to, currency string, n int) ([]ledger.Transaction, error) {
 	rows, err := s.DB.Query(`SELECT t.id,t.merchant,t.amount,t.currency,t.date,t.issuer,t.account,t.account_kind,
   coalesce(c.id,0),coalesce(c.name,'')
 FROM transactions t LEFT JOIN categories c ON c.id=t.category_id
-WHERE `+spendingWhere+` AND t.currency=? AND substr(t.date,1,7)=? ORDER BY t.amount DESC,t.id LIMIT ?`, currency, month, n)
+WHERE `+spendingWhere+` AND t.currency=? AND substr(t.date,1,7) BETWEEN ? AND ? ORDER BY t.amount DESC,t.id LIMIT ?`, currency, from, to, n)
 	if err != nil {
 		return nil, err
 	}
