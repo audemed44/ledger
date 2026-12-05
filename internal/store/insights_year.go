@@ -43,6 +43,9 @@ type YearInsights struct {
 	Total    int64  `json:"total"`
 	Count    int    `json:"count"`
 	Refunds  int64  `json:"refunds"`
+	// Income and Saved are as in a month's Insights, over the counted months.
+	Income int64 `json:"income"`
+	Saved  int64 `json:"saved"`
 	// Average is per counted month; MonthCount how many months are counted
 	// (a running month counts as the share of it that has passed).
 	Average    int64   `json:"average"`
@@ -101,6 +104,10 @@ func (s *Store) YearInsights(year int, now time.Time) (YearInsights, error) {
 	if err != nil {
 		return out, err
 	}
+	income, err := s.income(out.Currency, from, to)
+	if err != nil {
+		return out, err
+	}
 	months, count := countedMonths(year, out.First, now)
 	before, beforeCount := countedMonths(year-1, out.First, now)
 	compare := beforeCount
@@ -116,12 +123,14 @@ func (s *Store) YearInsights(year int, now time.Time) (YearInsights, error) {
 	}
 
 	for _, m := range months {
-		out.Months = append(out.Months, MonthTotal{m, sp.monthly[m]})
+		out.Months = append(out.Months, MonthTotal{m, sp.monthly[m], income[m]})
 		out.Total += sp.monthly[m]
+		out.Income += income[m]
 	}
 	for _, m := range before {
 		out.Previous += sp.monthly[m]
 	}
+	out.Saved = out.Income - out.Total
 	out.Average = perMonth(out.Total, count)
 	out.PreviousAverage = perMonth(out.Previous, compare)
 	if out.Current && count > 0 {
@@ -190,6 +199,13 @@ func observeYear(in YearInsights) []Insight {
 			tone, how = "down", fmt.Sprintf("%d%% below %s's %s", -p, last, money(in.PreviousAverage))
 		}
 		out = append(out, Insight{fmt.Sprintf("Averaging %s a month, %s.", money(in.Average), how), tone})
+	}
+	if in.Income > 0 {
+		when := "in " + strconv.Itoa(in.Year)
+		if in.Current {
+			when = "so far this year"
+		}
+		out = append(out, savedLine(in.Income, in.Total, money, when))
 	}
 	if in.Current && in.Projected > 0 {
 		out = append(out, Insight{fmt.Sprintf("On pace for %s by the end of the year.", money(in.Projected)), "info"})

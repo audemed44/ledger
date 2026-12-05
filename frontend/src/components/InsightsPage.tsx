@@ -63,6 +63,47 @@ export function menuYears(current: number, first: string, chosen: number) {
   return out.sort((a, b) => b - a);
 }
 
+// IncomeFigures sets income beside spending: what came in, what's left,
+// and the share of income that is.
+function IncomeFigures({
+  income,
+  saved,
+  currency,
+  running,
+}: {
+  income: number;
+  saved: number;
+  currency: string;
+  running: boolean;
+}) {
+  const rate = income > 0 ? Math.round((saved / income) * 100) : null;
+  return (
+    <div class="figures insight-figures income-figures">
+      <div class="figure wide">
+        <span class="eyebrow">Income{running ? " so far" : ""}</span>
+        <div class="figure-value">{money(income, currency)}</div>
+        <p class="hint">
+          {income > 0
+            ? "Money into your bank accounts: no transfers, refunds or card credits"
+            : "Nothing came into your bank accounts"}
+        </p>
+      </div>
+      <div class={"figure" + (saved < 0 ? " attention" : "")}>
+        <span class="eyebrow">{saved < 0 ? "Overspent" : "Saved"}</span>
+        <div class="figure-value">{money(Math.abs(saved), currency)}</div>
+        <p class="hint">Income less spending; investments count as saved</p>
+      </div>
+      <div class="figure">
+        <span class="eyebrow">Savings rate</span>
+        <div class="figure-value">{rate === null ? "—" : `${rate}%`}</div>
+        <p class="hint">
+          {running ? "Income that hasn’t arrived yet isn’t counted" : "Of income, kept"}
+        </p>
+      </div>
+    </div>
+  );
+}
+
 function StandsOut({ insights }: { insights: Insights["insights"] }) {
   if (!insights.length) return null;
   return (
@@ -125,7 +166,7 @@ function Trend({
   pick,
 }: {
   index: string;
-  months: { month: string; amount: number }[];
+  months: { month: string; amount: number; income?: number }[];
   focus: string;
   currency: string;
   chosen: string | null;
@@ -156,11 +197,23 @@ function Trend({
       </p>
       {table && (
         <table class="insight-table">
+          <thead>
+            <tr class="eyebrow">
+              <td>Month</td>
+              <td class="right">Spent</td>
+              {chosen === null && <td class="right">Income</td>}
+              {chosen === null && <td class="right">Saved</td>}
+            </tr>
+          </thead>
           <tbody>
             {[...months].reverse().map((m) => (
               <tr key={m.month}>
                 <td>{monthName(m.month)}</td>
                 <td class="right">{money(m.amount, currency)}</td>
+                {chosen === null && <td class="right">{money(m.income ?? 0, currency)}</td>}
+                {chosen === null && (
+                  <td class="right">{money((m.income ?? 0) - m.amount, currency)}</td>
+                )}
               </tr>
             ))}
           </tbody>
@@ -339,6 +392,13 @@ function MonthView({
         </div>
       </div>
 
+      <IncomeFigures
+        income={data.income ?? 0}
+        saved={data.saved ?? 0}
+        currency={c}
+        running={data.current}
+      />
+
       <StandsOut insights={data.insights ?? []} />
 
       <Section index="02" title="By category">
@@ -505,6 +565,13 @@ function YearView({
           </p>
         </div>
       </div>
+
+      <IncomeFigures
+        income={data.income ?? 0}
+        saved={data.saved ?? 0}
+        currency={c}
+        running={data.current}
+      />
 
       <StandsOut insights={data.insights ?? []} />
 

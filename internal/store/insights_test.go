@@ -57,8 +57,8 @@ func TestMonthInsights(t *testing.T) {
 		in.BaselineCount != 6 || !in.Current || in.Days != 10 || in.DaysInMonth != 30 || in.Projected != 5400000 {
 		t.Fatalf("%+v", in)
 	}
-	if len(in.Months) != TrendMonths || in.Months[11] != (MonthTotal{"2026-11", 4600000}) ||
-		in.Months[5] != (MonthTotal{"2026-05", 3400000}) || in.Months[0].Amount != 0 {
+	if len(in.Months) != TrendMonths || in.Months[11] != (MonthTotal{"2026-11", 4600000, 0}) ||
+		in.Months[5] != (MonthTotal{"2026-05", 3400000, 0}) || in.Months[0].Amount != 0 {
 		t.Fatal(in.Months)
 	}
 	if in.Categories[0].Category != "Rent" || in.Categories[0].Average != 3000000 ||
@@ -154,7 +154,8 @@ func TestInsightsTakeRefundsOffTheirCategory(t *testing.T) {
 	}
 	// Food: 1,000 - 400. Fees: 3,540 - 5,000, but never below zero. The
 	// uncategorised salary isn't spending at all.
-	if got.Total != 60000 || got.Refunds != 540000 || got.Count != 2 {
+	// A credit on a card isn't income either: only bank accounts take it.
+	if got.Total != 60000 || got.Refunds != 540000 || got.Count != 2 || got.Income != 0 {
 		t.Fatalf("%+v", got)
 	}
 	amounts := map[string][2]int64{}
@@ -192,6 +193,19 @@ func TestYearInsightsAndEmptyMonths(t *testing.T) {
 		mail("30,000.00", "EXAMPLE LANDLORD", fmt.Sprintf("2026-%02d-01", m))
 	}
 	mail("12,000.00", "EXAMPLE GAME STORE", "2026-03-08")
+	// ₹50,000 of salary into the bank account each month of 2026.
+	in := fixture.AlertParser()
+	in.Name, in.Issuer, in.AccountKind, in.Direction = "In", "HDFC", "bank", "credit"
+	in.Sender = "in@example.invalid"
+	in, _ = s.SaveParser(in)
+	for m := 1; m <= 4; m++ {
+		n++
+		raw := strings.Replace(string(fixture.Mail(fmt.Sprintf("m%d", n),
+			"INR 50,000.00 at EXAMPLE EMPLOYER card 9001 on "+fmt.Sprintf("2026-%02d-20", m))), "alerts@example.invalid", in.Sender, 1)
+		if _, err := s.Ingest([]byte(raw)); err != nil {
+			t.Fatal(err)
+		}
+	}
 	cats, _ := s.Categories()
 	id := map[string]int64{}
 	for _, c := range cats {
@@ -217,8 +231,19 @@ func TestYearInsightsAndEmptyMonths(t *testing.T) {
 	}
 	if y.First != "2025-09" || !y.Current || y.Total != 13200000 || y.Count != 5 || y.MonthCount != 3.5 ||
 		y.Previous != 8000000 || y.PreviousAverage != 2000000 || len(y.Months) != 4 ||
-		y.Months[2] != (MonthTotal{"2026-03", 4200000}) || y.Average != 3771429 {
+		y.Months[2] != (MonthTotal{"2026-03", 4200000, 5000000}) || y.Average != 3771429 {
 		t.Fatalf("%+v", y)
+	}
+	if y.Income != 20000000 || y.Saved != 6800000 {
+		t.Fatalf("income %d saved %d", y.Income, y.Saved)
+	}
+	march, _ := s.MonthInsights("2026-03", now)
+	if march.Income != 5000000 || march.Saved != 800000 ||
+		!strings.Contains(fmt.Sprint(march.Insights), "Saved ₹8,000 of ₹50,000 income this month (16%).") {
+		t.Fatalf("%+v", march)
+	}
+	if april, _ := s.MonthInsights("2026-04", now); strings.Contains(fmt.Sprint(april.Insights), "income") {
+		t.Fatal("a running month says what's saved", april.Insights)
 	}
 	if y.Projected != 13200000+int64(3771429*8.5+0.5) {
 		t.Fatal("projected", y.Projected)
@@ -239,6 +264,7 @@ func TestYearInsightsAndEmptyMonths(t *testing.T) {
 		"Rent was the largest category: ₹1,20,000, 91% of the year.",
 		"Rent: ₹34,286 a month, up from ₹20,000 in 2025.",
 		"Most spent in March: ₹42,000.",
+		"Saved ₹68,000 of ₹2,00,000 income so far this year (34%).",
 	} {
 		if !strings.Contains(said, want) {
 			t.Errorf("missing %q in:\n%s", want, said)

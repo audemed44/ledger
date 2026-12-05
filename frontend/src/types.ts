@@ -150,6 +150,8 @@ export type PDFResult = {
     warnings: string[];
   };
 };
+/** A month's spending (amount) and income. */
+export type MonthTotal = { month: string; amount: number; income: number };
 export type CategoryInsight = {
   category_id: number;
   category: string;
@@ -172,6 +174,9 @@ export type Insights = {
   count: number;
   /** What came back this month, already taken off total. */
   refunds: number;
+  /** Credits to bank accounts that aren't transfers or refunds, and what's left after spending. */
+  income: number;
+  saved: number;
   previous: number;
   average: number;
   baseline_count: number;
@@ -179,7 +184,7 @@ export type Insights = {
   days_in_month: number;
   projected?: number;
   current: boolean;
-  months: { month: string; amount: number }[];
+  months: MonthTotal[];
   categories: CategoryInsight[];
   daily: number[];
   previous_daily: number[];
@@ -206,6 +211,8 @@ export type YearInsights = {
   total: number;
   count: number;
   refunds: number;
+  income: number;
+  saved: number;
   /** Per counted month; a running month counts as the share that's passed. */
   average: number;
   month_count: number;
@@ -214,7 +221,7 @@ export type YearInsights = {
   projected?: number;
   current: boolean;
   /** The months counted: from Ledger's first (or January) to now (or December). */
-  months: { month: string; amount: number }[];
+  months: MonthTotal[];
   categories: YearCategory[];
   largest: Transaction[];
   insights: { text: string; tone: "up" | "down" | "info" }[];

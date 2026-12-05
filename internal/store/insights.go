@@ -17,7 +17,10 @@ import (
 // back): it lowers its category in the month it arrives, never below zero.
 // Credits without one (salary, say) are income and leave spending alone.
 // Averages are over the six months before, from the first month Ledger has
-// anything for.
+// anything for. Income is the credits to bank accounts that aren't
+// transfers, dismissed or refunds (a category makes a credit a refund);
+// what's saved is income less spending, investments included, since moving
+// money to them is a transfer.
 
 // TrendMonths is how many months the trend covers, ending with the month.
 const TrendMonths = 12
@@ -25,10 +28,11 @@ const TrendMonths = 12
 // BaselineMonths is how many months before the month its averages cover.
 const BaselineMonths = 6
 
-// MonthTotal is one month's spending.
+// MonthTotal is one month's spending and income.
 type MonthTotal struct {
 	Month  string `json:"month"`
 	Amount int64  `json:"amount"`
+	Income int64  `json:"income"`
 }
 
 // CategoryInsight is one category's spending in the month, the month
@@ -63,7 +67,11 @@ type Insights struct {
 	Total int64  `json:"total"`
 	Count int    `json:"count"`
 	// Refunds is what came back this month, already taken off Total.
-	Refunds  int64 `json:"refunds"`
+	Refunds int64 `json:"refunds"`
+	// Income is the month's income, and Saved what's left of it after
+	// spending (negative when more went out).
+	Income   int64 `json:"income"`
+	Saved    int64 `json:"saved"`
 	Previous int64 `json:"previous"`
 	// Average is the mean of up to BaselineMonths months before, over
 	// BaselineCount months (0 when there are none).
@@ -97,6 +105,9 @@ const spendingWhere = "t.direction='debit' AND t.transfer='' AND t.status!='dism
 // refundWhere picks the credits that count against spending.
 const refundWhere = "t.direction='credit' AND t.transfer='' AND t.status!='dismissed' AND t.category_id IS NOT NULL"
 
+// incomeWhere picks the credits that count as income.
+const incomeWhere = "t.direction='credit' AND t.transfer='' AND t.status!='dismissed' AND t.category_id IS NULL AND t.account_kind='bank'"
+
 // MonthInsights works out the Insights for month (YYYY-MM), as of now.
 func (s *Store) MonthInsights(month string, now time.Time) (Insights, error) {
 	start, err := time.ParseInLocation("2006-01", month, now.Location())
@@ -122,6 +133,10 @@ func (s *Store) MonthInsights(month string, now time.Time) (Insights, error) {
 		return out, err
 	}
 	amounts, refunds, counts, names, monthly := sp.amounts, sp.refunds, sp.counts, sp.names, sp.monthly
+	income, err := s.income(out.Currency, from, month)
+	if err != nil {
+		return out, err
+	}
 	if out.First, err = s.firstMonth(); err != nil {
 		return out, err
 	}
@@ -147,10 +162,12 @@ func (s *Store) MonthInsights(month string, now time.Time) (Insights, error) {
 		return int64(math.Round(float64(sum) / float64(len(baseline))))
 	}
 	out.Total, out.Previous = monthly[month], monthly[previous]
+	out.Income = income[month]
+	out.Saved = out.Income - out.Total
 	out.Average = average(func(m string) int64 { return monthly[m] })
 	for i := TrendMonths - 1; i >= 0; i-- {
 		m := monthAt(-i)
-		out.Months = append(out.Months, MonthTotal{m, monthly[m]})
+		out.Months = append(out.Months, MonthTotal{m, monthly[m], income[m]})
 	}
 	if out.Current && out.Days >= 1 {
 		var everyday int64
@@ -244,6 +261,37 @@ GROUP BY 1,2`, currency, from, to)
 		out.monthly[m] += out.amounts[k]
 	}
 	return out, rows.Err()
+}
+
+// income sums income in currency per month, for the months from through
+// to (YYYY-MM, inclusive).
+func (s *Store) income(currency, from, to string) (map[string]int64, error) {
+	out := map[string]int64{}
+	rows, err := s.DB.Query(`SELECT substr(t.date,1,7),sum(t.amount) FROM transactions t
+WHERE `+incomeWhere+` AND t.currency=? AND substr(t.date,1,7) BETWEEN ? AND ? GROUP BY 1`, currency, from, to)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var m string
+		var amount int64
+		if err = rows.Scan(&m, &amount); err != nil {
+			return nil, err
+		}
+		out[m] = amount
+	}
+	return out, rows.Err()
+}
+
+// savedLine says what's left of income after spending, or how far
+// spending went past it.
+func savedLine(income, spent int64, money func(int64) string, when string) Insight {
+	if spent > income {
+		return Insight{fmt.Sprintf("Spent %s more than came in %s.", money(spent-income), when), "up"}
+	}
+	rate := int(math.Round(float64(income-spent) / float64(income) * 100))
+	return Insight{fmt.Sprintf("Saved %s of %s income %s (%d%%).", money(income-spent), money(income), when, rate), "info"}
 }
 
 // firstMonth is the earliest month with a transaction, "" when there are none.
@@ -417,6 +465,11 @@ func observe(in Insights) []Insight {
 			out = append(out, Insight{fmt.Sprintf("%s: %s, %d%% below its usual %s.", m.c.Category, money(m.c.Amount),
 				-percent(m.c.Amount, m.c.Average), money(m.c.Average)), "down"})
 		}
+	}
+
+	// A running month's income usually hasn't all arrived.
+	if in.Income > 0 && !in.Current {
+		out = append(out, savedLine(in.Income, in.Total, money, "this month"))
 	}
 
 	if len(in.Largest) > 0 && in.Total > 0 {
