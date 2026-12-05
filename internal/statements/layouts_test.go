@@ -170,6 +170,27 @@ func TestSBISavings(t *testing.T) {
 	})
 }
 
+// Some SBI statements top-align a wrapped cell, so its continuation sits
+// below the row rather than around it.
+func TestSBIWrapBelowRow(t *testing.T) {
+	text := strings.NewReplacer(
+		"ATM WDL EXAMPLE TOWN    ", "ATM WDL EXAMPLE TOWN G B",
+		"2000.00        13000.00\n", "2000.00        13000.00\n                  N\n",
+		"                  BY TRANSFER-INB EXAMPLE ELECTRICITY\n", "",
+		"   20-10-26                    ", "   20-10-26       BILL PAYMENT ",
+		"                  BOARD BILL PAYMENT\n", "",
+	).Replace(fixture.SBIStatement)
+	s, err := ParseWith("sbi-savings", layout(text))
+	if err != nil || !s.Balanced || len(s.Transactions) != 3 {
+		t.Fatal(s, err)
+	}
+	for i, want := range []string{"UPI/CR/600000000001/EXAMPLE FRIEND/EXMP/friend@exam", "ATM WDL EXAMPLE TOWN G B N", "BILL PAYMENT"} {
+		if s.Transactions[i].Merchant != want {
+			t.Errorf("row %d merchant %q, want %q", i, s.Transactions[i].Merchant, want)
+		}
+	}
+}
+
 func TestHDFCBankSavings(t *testing.T) {
 	text := fixture.HDFCBankStatement
 	check(t, "hdfc-savings", layout(text), Statement{
